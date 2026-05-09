@@ -1,30 +1,53 @@
 import axios from 'axios'
 
+function resolveApiBaseUrl() {
+  const envBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').trim()
+
+  if (!envBaseUrl) {
+    return ''
+  }
+
+  return envBaseUrl.replace(/\/+$/, '')
+}
+
 const apiClient = axios.create({
-  baseURL: 'http://127.0.0.1:5000',
+  baseURL: resolveApiBaseUrl(),
 })
 
 export function healthCheck() {
   return apiClient.get('/api/health')
 }
 
-export function uploadFile(file) {
+export function uploadFiles(files, options = {}) {
   const formData = new FormData()
-  formData.append('file', file)
+  files.forEach((file) => {
+    formData.append('files', file)
+  })
 
   return apiClient.post('/api/files/upload', formData, {
     headers: {
       'Content-Type': 'multipart/form-data',
     },
+    onUploadProgress: options.onUploadProgress,
   })
 }
 
-export function convertFile(fileId) {
-  return apiClient.post('/api/files/convert', { file_id: fileId })
+export function convertFiles(fileIds) {
+  return apiClient.post('/api/files/convert', { file_ids: fileIds })
 }
 
 export function downloadFile(outputFileId) {
   return apiClient.get(`/api/files/download/${outputFileId}`, {
     responseType: 'blob',
   })
+}
+
+export function downloadZip(outputFileIds) {
+  return apiClient.post(
+    '/api/files/download-zip',
+    { output_file_ids: outputFileIds },
+    {
+      responseType: 'blob',
+    },
+  )
 }

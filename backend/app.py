@@ -1,5 +1,7 @@
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
 import traceback
 
 from flask import Flask, jsonify, request, send_file
@@ -22,6 +24,18 @@ CORS(app)
 
 uploaded_files = {}
 converted_files = {}
+
+
+def build_batch_response(batch_id, items):
+    success_count = sum(1 for item in items if item.get("success"))
+    failure_count = len(items) - success_count
+    return {
+        "batch_id": batch_id,
+        "total_count": len(items),
+        "success_count": success_count,
+        "failure_count": failure_count,
+        "items": items,
+    }
 
 
 def allowed_file(filename):
@@ -154,47 +168,72 @@ def build_upload_error_response(message):
     }), 400
 
 
-@app.get("/api/health")
-def health_check():
-    return jsonify({
-        "status": "ok",
-        "message": "backend is running",
-    })
+def get_upload_files():
+    files = request.files.getlist("files")
+    if files:
+        return files
+
+    file = request.files.get("file")
+    if file:
+        return [file]
+
+    return []
 
 
-@app.post("/api/files/upload")
-def upload_file():
-    if "file" not in request.files:
-        return jsonify({"error": "未上传文件"}), 400
+def process_upload_item(file):
+    original_filename = file.filename or ""
 
-    file = request.files["file"]
-    if file.filename == "":
-        return jsonify({"error": "未选择文件"}), 400
+    if original_filename == "":
+        return {
+            "success": False,
+            "filename": "",
+            "warnings": [],
+            "errors": ["未选择文件"],
+        }
 
-    if not allowed_file(file.filename):
-        return jsonify({"error": "仅支持 .xlsx 或 .xls 文件"}), 400
+    if not allowed_file(original_filename):
+        return {
+            "success": False,
+            "filename": original_filename,
+            "warnings": [],
+            "errors": ["仅支持 .xlsx 或 .xls 文件"],
+        }
 
-    original_filename = file.filename
     file_id = generate_file_id(original_filename)
     saved_filename = build_saved_filename(file_id, original_filename)
     save_path = UPLOAD_DIR / saved_filename
     file.save(save_path)
 
     if not save_path.exists():
-        return build_upload_error_response(f"Excel 文件保存失败: {save_path}")
+        return {
+            "success": False,
+            "filename": original_filename,
+            "warnings": [],
+            "errors": [f"Excel 文件保存失败: {save_path}"],
+        }
 
     try:
         sheets, warnings, errors, parsed_sheets = build_parse_result(save_path)
     except ExcelReadError as error:
         message = str(error)
-        print(f"[upload_file] Excel 读取失败: {save_path}")
+        print(f"[process_upload_item] Excel 读取失败: {save_path}")
         traceback.print_exc()
-        return build_upload_error_response(message)
+        return {
+            "success": False,
+            "filename": original_filename,
+            "warnings": [],
+            "errors": [message],
+        }
     except Exception as error:
         message = f"Excel 文件读取失败: {error}"
-        print(f"[upload_file] Excel 读取失败: {save_path}")
+        print(f"[process_upload_item] Excel 读取失败: {save_path}")
         traceback.print_exc()
-        return build_upload_error_response(message)
+        return {
+            "success": False,
+            "filename": original_filename,
+            "warnings": [],
+            "errors": [message],
+        }
 
     uploaded_files[file_id] = {
         "filename": original_filename,
@@ -203,27 +242,39 @@ def upload_file():
         "parsed_sheets": parsed_sheets,
     }
 
-    return jsonify({
+    return {
+        "success": True,
         "file_id": file_id,
         "filename": original_filename,
         "sheets": sheets,
         "warnings": warnings,
         "errors": errors,
-    })
+    }
 
 
-@app.post("/api/files/convert")
-def convert_file():
-    data = request.get_json(silent=True) or {}
+def get_convert_file_ids(data):
+    file_ids = data.get("file_ids")
+    if isinstance(file_ids, list):
+        return [file_id for file_id in file_ids if file_id]
+
     file_id = data.get("file_id")
+    if file_id:
+        return [file_id]
 
-    if not file_id:
-        return jsonify({"error": "缺少 file_id"}), 400
+    return []
 
-    if file_id not in uploaded_files:
-        return jsonify({"error": "file_id 不存在"}), 404
 
-    upload_record = uploaded_files[file_id]
+def process_convert_item(file_id):
+    upload_record = uploaded_files.get(file_id)
+    if not upload_record:
+        return {
+            "success": False,
+            "file_id": file_id,
+            "filename": "",
+            "warnings": [],
+            "errors": ["file_id 不存在"],
+        }
+
     export_sheets = []
     warnings = []
 
@@ -245,14 +296,31 @@ def convert_file():
         })
 
     if not export_sheets:
-        return jsonify({"error": "未识别到可导出的有效 Sheet"}), 400
+        return {
+            "success": False,
+            "file_id": file_id,
+            "filename": upload_record["filename"],
+            "warnings": warnings,
+            "errors": ["未识别到可导出的有效 Sheet"],
+        }
 
     filename = upload_record["filename"]
     output_file_id = f"output_{uuid4().hex}"
     output_filename = build_output_filename(filename)
     output_path = OUTPUT_DIR / f"{output_file_id}_{output_filename}"
 
-    write_converted_workbook(output_path, export_sheets)
+    try:
+        write_converted_workbook(output_path, export_sheets)
+    except Exception as error:
+        print(f"[process_convert_item] Excel 写入失败: {output_path}")
+        traceback.print_exc()
+        return {
+            "success": False,
+            "file_id": file_id,
+            "filename": filename,
+            "warnings": warnings,
+            "errors": [f"Excel 文件写入失败: {error}"],
+        }
 
     converted_files[output_file_id] = {
         "file_id": file_id,
@@ -260,12 +328,83 @@ def convert_file():
         "path": str(output_path),
     }
 
-    return jsonify({
+    return {
         "success": True,
+        "file_id": file_id,
+        "filename": filename,
         "output_file_id": output_file_id,
         "output_filename": output_filename,
         "warnings": warnings,
+        "errors": [],
+    }
+
+
+def build_zip_filename():
+    return f"converted_batch_{uuid4().hex[:8]}.zip"
+
+
+def create_zip_bytes(output_file_ids):
+    zip_buffer = BytesIO()
+    with ZipFile(zip_buffer, "w", compression=ZIP_DEFLATED) as zip_file:
+        for output_file_id in output_file_ids:
+            output_record = converted_files.get(output_file_id)
+            if not output_record:
+                continue
+
+            output_path = Path(output_record["path"])
+            if not output_path.exists():
+                continue
+
+            zip_file.write(output_path, arcname=output_record["output_filename"])
+
+    zip_buffer.seek(0)
+    return zip_buffer
+
+
+@app.get("/api/health")
+def health_check():
+    return jsonify({
+        "status": "ok",
+        "message": "backend is running",
     })
+
+
+@app.post("/api/files/upload")
+def upload_file():
+    files = get_upload_files()
+    if not files:
+        return jsonify({"error": "未上传文件"}), 400
+
+    items = [process_upload_item(file) for file in files]
+    batch_response = build_batch_response(f"upload_{uuid4().hex}", items)
+
+    if batch_response["success_count"] == 0:
+        return jsonify({
+            **batch_response,
+            "error": "全部文件解析失败",
+        }), 400
+
+    return jsonify(batch_response)
+
+
+@app.post("/api/files/convert")
+def convert_file():
+    data = request.get_json(silent=True) or {}
+    file_ids = get_convert_file_ids(data)
+
+    if not file_ids:
+        return jsonify({"error": "缺少 file_id 或 file_ids"}), 400
+
+    items = [process_convert_item(file_id) for file_id in file_ids]
+    batch_response = build_batch_response(f"convert_{uuid4().hex}", items)
+
+    if batch_response["success_count"] == 0:
+        return jsonify({
+            **batch_response,
+            "error": "全部文件转换失败",
+        }), 400
+
+    return jsonify(batch_response)
 
 
 @app.get("/api/files/download/<output_file_id>")
@@ -283,6 +422,25 @@ def download_file(output_file_id):
         as_attachment=True,
         download_name=output_record["output_filename"],
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.post("/api/files/download-zip")
+def download_zip():
+    data = request.get_json(silent=True) or {}
+    output_file_ids = data.get("output_file_ids")
+
+    if not isinstance(output_file_ids, list) or not output_file_ids:
+        return jsonify({"error": "缺少 output_file_ids"}), 400
+
+    zip_buffer = create_zip_bytes(output_file_ids)
+    zip_filename = build_zip_filename()
+
+    return send_file(
+        zip_buffer,
+        as_attachment=True,
+        download_name=zip_filename,
+        mimetype="application/zip",
     )
 
 

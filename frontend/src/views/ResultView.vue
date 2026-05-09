@@ -11,7 +11,7 @@
         <div class="card-header">
           <div>
             <h2>转换完成</h2>
-            <p class="card-description">编程表已生成，可直接下载结果文件，或返回重新上传新的 Excel。</p>
+            <p class="card-description">支持逐个下载结果文件，也可一键打包下载全部成功结果。</p>
           </div>
         </div>
       </template>
@@ -33,31 +33,127 @@
         :closable="false"
       />
 
-      <el-result icon="success" title="转换成功" sub-title="已生成真实 Excel 文件，可直接下载结果" />
+      <el-result
+        :icon="successItems.length ? 'success' : 'warning'"
+        :title="successItems.length ? '批量转换完成' : '暂无成功结果'"
+        :sub-title="successItems.length ? '已生成可下载的 Excel 文件' : '本次转换没有可下载文件，请返回上一步检查'"
+      />
 
-      <div class="result-summary">
-        <span class="summary-label">输出文件名</span>
-        <strong class="summary-value">{{ convertResult.output_filename }}</strong>
+      <div class="summary-grid">
+        <div class="summary-item small">
+          <span class="summary-label">总文件数</span>
+          <strong class="summary-value">{{ totalCount }}</strong>
+        </div>
+        <div class="summary-item small">
+          <span class="summary-label">转换成功</span>
+          <strong class="summary-value">{{ successCount }}</strong>
+        </div>
+        <div class="summary-item small">
+          <span class="summary-label">转换失败</span>
+          <strong class="summary-value">{{ failureCount }}</strong>
+        </div>
       </div>
 
+      <el-table :data="items" border empty-text="暂无转换结果">
+        <el-table-column prop="filename" label="原文件名" min-width="220" />
+        <el-table-column label="状态" width="100">
+          <template #default="scope">
+            <el-tag :type="scope.row.success ? 'success' : 'danger'">{{ scope.row.success ? '成功' : '失败' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="output_filename" label="输出文件名" min-width="220">
+          <template #default="scope">
+            <span>{{ scope.row.output_filename || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="警告数" width="100">
+          <template #default="scope">{{ scope.row.warnings?.length || 0 }}</template>
+        </el-table-column>
+        <el-table-column label="错误信息" min-width="220">
+          <template #default="scope">
+            <span>{{ (scope.row.errors || []).join('；') || '-' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="140" fixed="right">
+          <template #default="scope">
+            <el-button
+              link
+              type="primary"
+              :disabled="loading || !scope.row.output_file_id"
+              @click="handleDownload(scope.row)"
+            >
+              下载文件
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
       <div class="actions">
-        <el-button type="primary" size="large" :loading="loading" @click="handleDownload">下载结果</el-button>
-        <el-button size="large" :disabled="loading" @click="resetAndUpload">重新上传</el-button>
+        <el-button
+          type="primary"
+          size="large"
+          :loading="zipLoading"
+          :disabled="loading || !successItems.length"
+          @click="handleDownloadZip"
+        >
+          打包下载
+        </el-button>
+        <el-button size="large" :disabled="loading || zipLoading" @click="resetAndUpload">重新上传</el-button>
+        <el-button size="large" :disabled="loading || zipLoading" @click="goPreview">返回上一步</el-button>
       </div>
     </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { downloadFile } from '../api/fileApi'
+import { downloadFile, downloadZip } from '../api/fileApi'
 
 const router = useRouter()
 const convertResult = ref(readConvertResult())
 const loading = ref(false)
+const zipLoading = ref(false)
 const errorMessage = ref('')
 const downloadMessage = ref('')
+
+const items = computed(() => convertResult.value?.items || [])
+const totalCount = computed(() => convertResult.value?.total_count || items.value.length)
+const successItems = computed(() => items.value.filter((item) => item.success && item.output_file_id))
+const successCount = computed(() => convertResult.value?.success_count || successItems.value.length)
+const failureCount = computed(() => convertResult.value?.failure_count || Math.max(0, totalCount.value - successCount.value))
+
+function normalizeConvertResult(data) {
+  if (!data) {
+    return null
+  }
+
+  if (Array.isArray(data.items)) {
+    return data
+  }
+
+  if (data.output_file_id || data.output_filename) {
+    return {
+      batch_id: `convert_${Date.now()}`,
+      total_count: 1,
+      success_count: data.output_file_id ? 1 : 0,
+      failure_count: data.output_file_id ? 0 : 1,
+      items: [
+        {
+          success: Boolean(data.output_file_id),
+          file_id: data.file_id,
+          filename: data.filename || '',
+          output_file_id: data.output_file_id,
+          output_filename: data.output_filename || '',
+          warnings: data.warnings || [],
+          errors: data.errors || [],
+        },
+      ],
+    }
+  }
+
+  return null
+}
 
 function readConvertResult() {
   const raw = sessionStorage.getItem('convert_result')
@@ -66,7 +162,7 @@ function readConvertResult() {
   }
 
   try {
-    return JSON.parse(raw)
+    return normalizeConvertResult(JSON.parse(raw))
   } catch {
     return null
   }
@@ -82,8 +178,28 @@ function resetAndUpload() {
   router.push('/upload')
 }
 
-async function handleDownload() {
-  if (!convertResult.value?.output_file_id) {
+function goPreview() {
+  if (sessionStorage.getItem('upload_result')) {
+    router.push('/preview')
+    return
+  }
+
+  router.push('/upload')
+}
+
+function triggerBrowserDownload(blob, fileName) {
+  const downloadUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = downloadUrl
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(downloadUrl)
+}
+
+async function handleDownload(item) {
+  if (!item.output_file_id) {
     errorMessage.value = '缺少 output_file_id，无法下载结果'
     return
   }
@@ -93,23 +209,40 @@ async function handleDownload() {
   downloadMessage.value = ''
 
   try {
-    const response = await downloadFile(convertResult.value.output_file_id)
+    const response = await downloadFile(item.output_file_id)
     const blob = new Blob([response.data], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     })
-    const downloadUrl = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = downloadUrl
-    link.download = convertResult.value.output_filename || 'converted.xlsx'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(downloadUrl)
-    downloadMessage.value = '下载已开始，请检查浏览器下载内容'
-  } catch (error) {
+    triggerBrowserDownload(blob, item.output_filename || 'converted.xlsx')
+    downloadMessage.value = `文件 ${item.output_filename || item.filename} 已开始下载`
+  } catch {
     errorMessage.value = '下载失败，请检查后端服务是否正常运行'
   } finally {
     loading.value = false
+  }
+}
+
+async function handleDownloadZip() {
+  if (!successItems.value.length) {
+    errorMessage.value = '暂无可打包下载的成功结果'
+    return
+  }
+
+  zipLoading.value = true
+  errorMessage.value = ''
+  downloadMessage.value = ''
+
+  try {
+    const response = await downloadZip(successItems.value.map((item) => item.output_file_id))
+    const blob = new Blob([response.data], {
+      type: 'application/zip',
+    })
+    triggerBrowserDownload(blob, 'converted_batch.zip')
+    downloadMessage.value = '打包下载已开始，请检查浏览器下载内容'
+  } catch {
+    errorMessage.value = '打包下载失败，请检查后端服务是否正常运行'
+  } finally {
+    zipLoading.value = false
   }
 }
 </script>
@@ -148,15 +281,25 @@ async function handleDownload() {
   margin-bottom: 16px;
 }
 
-.result-summary {
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 8px 0 20px;
+}
+
+.summary-item {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: 8px;
   padding: 18px 20px;
   border-radius: 12px;
   background: #f8fafc;
   border: 1px solid #ebeef5;
+}
+
+.summary-item.small {
+  justify-content: center;
 }
 
 .summary-label {
@@ -175,5 +318,11 @@ async function handleDownload() {
   justify-content: center;
   gap: 12px;
   margin-top: 28px;
+}
+
+@media (max-width: 900px) {
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
