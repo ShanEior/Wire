@@ -35,7 +35,10 @@ def generate_file_id(filename):
 
 def build_output_filename(filename):
     path = Path(filename)
-    return f"{path.stem}编程表.xlsx"
+    stem = path.stem
+    if not stem.startswith("（新）"):
+        stem = f"（新）{stem}"
+    return f"{stem}编程表.xlsx"
 
 
 def build_saved_filename(file_id, original_filename):
