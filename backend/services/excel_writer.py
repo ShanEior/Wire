@@ -1,14 +1,8 @@
 from openpyxl import Workbook
+from openpyxl.utils import get_column_letter
 
 
-HEADERS = ["Net", "Sub", "Start", "End", "Remark"]
-COLUMN_WIDTHS = {
-    "A": 12,
-    "B": 12,
-    "C": 24,
-    "D": 24,
-    "E": 20,
-}
+MIN_END_COLUMNS = 3
 
 
 def write_converted_workbook(output_path, sheets_data):
@@ -17,25 +11,58 @@ def write_converted_workbook(output_path, sheets_data):
     workbook.remove(default_sheet)
 
     for sheet_data in sheets_data:
+        rows = sheet_data.get("rows", [])
+        end_count = get_max_end_count(rows)
         worksheet = workbook.create_sheet(title=sheet_data["sheet_name"])
-        worksheet.append(HEADERS)
+        worksheet.append(build_headers(end_count))
 
-        for row in sheet_data.get("rows", []):
+        for row in rows:
+            ends = get_row_ends(row)
+            padded_ends = ends + [""] * (end_count - len(ends))
             worksheet.append([
                 row.get("net", ""),
                 row.get("sub", ""),
                 row.get("start", ""),
-                row.get("end", ""),
+                *padded_ends,
                 row.get("remark", ""),
             ])
 
-        for column, width in COLUMN_WIDTHS.items():
-            worksheet.column_dimensions[column].width = width
+        apply_column_widths(worksheet, end_count)
 
     if not workbook.sheetnames:
         worksheet = workbook.create_sheet(title="Sheet1")
-        worksheet.append(HEADERS)
-        for column, width in COLUMN_WIDTHS.items():
-            worksheet.column_dimensions[column].width = width
+        end_count = MIN_END_COLUMNS
+        worksheet.append(build_headers(end_count))
+        apply_column_widths(worksheet, end_count)
 
     workbook.save(output_path)
+
+
+def get_row_ends(row):
+    ends = row.get("ends")
+    if isinstance(ends, list) and ends:
+        return ends
+
+    end = row.get("end", "")
+    if end:
+        return [end]
+
+    return []
+
+
+def get_max_end_count(rows):
+    if not rows:
+        return MIN_END_COLUMNS
+
+    return max(MIN_END_COLUMNS, max(len(get_row_ends(row)) for row in rows))
+
+
+def build_headers(end_count):
+    end_headers = ["End"] + [f"End{index}" for index in range(2, end_count + 1)]
+    return ["Net", "Sub", "Start", *end_headers, "Remark"]
+
+
+def apply_column_widths(worksheet, end_count):
+    widths = [12, 12, 24, *([24] * end_count), 20]
+    for index, width in enumerate(widths, start=1):
+        worksheet.column_dimensions[get_column_letter(index)].width = width

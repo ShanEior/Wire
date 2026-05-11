@@ -51,3 +51,13 @@ export function downloadZip(outputFileIds) {
     },
   )
 }
+
+export function getOutputFileInfo(outputFileId) {
+  return apiClient.get(`/api/files/output/${outputFileId}`)
+}
+
+export function prepareZipFile(outputFileIds) {
+  return apiClient.post('/api/files/prepare-zip', {
+    output_file_ids: outputFileIds,
+  })
+}

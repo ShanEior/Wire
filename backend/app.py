@@ -1,10 +1,16 @@
 from io import BytesIO
 from pathlib import Path
+from threading import Timer
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
+import os
+import shutil
+import socket
+import sys
 import traceback
+import webbrowser
 
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 from openpyxl.utils import column_index_from_string
 from werkzeug.utils import secure_filename
@@ -14,12 +20,39 @@ from services.column_detector import detect_columns
 from services.excel_reader import ExcelReadError, read_workbook
 from services.excel_writer import write_converted_workbook
 
+APP_NAME = "dianlan"
 BASE_DIR = Path(__file__).resolve().parent
-UPLOAD_DIR = BASE_DIR / "uploads"
-OUTPUT_DIR = BASE_DIR / "outputs"
 ALLOWED_EXTENSIONS = {"xlsx", "xls"}
 
-app = Flask(__name__)
+
+def get_resource_root():
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    return BASE_DIR.parent
+
+
+def get_frontend_dist_dir():
+    return get_resource_root() / "frontend" / "dist"
+
+
+def get_data_root():
+    local_app_data = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    return local_app_data / APP_NAME
+
+
+def ensure_runtime_directories():
+    upload_dir = get_data_root() / "uploads"
+    output_dir = get_data_root() / "outputs"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    return upload_dir, output_dir
+
+
+UPLOAD_DIR, OUTPUT_DIR = ensure_runtime_directories()
+FRONTEND_DIST_DIR = get_frontend_dist_dir()
+FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+
+app = Flask(__name__, static_folder=str(FRONTEND_DIST_DIR), static_url_path="")
 CORS(app)
 
 uploaded_files = {}
@@ -343,6 +376,55 @@ def build_zip_filename():
     return f"converted_batch_{uuid4().hex[:8]}.zip"
 
 
+def get_output_record(output_file_id):
+    output_record = converted_files.get(output_file_id)
+    if not output_record:
+        return None
+
+    output_path = Path(output_record["path"])
+    if not output_path.exists():
+        return None
+
+    return {
+        "output_file_id": output_file_id,
+        "output_filename": output_record["output_filename"],
+        "path": str(output_path),
+    }
+
+
+def create_zip_path(output_file_ids, zip_filename=None):
+    zip_name = zip_filename or build_zip_filename()
+    zip_path = OUTPUT_DIR / zip_name
+
+    with ZipFile(zip_path, "w", compression=ZIP_DEFLATED) as zip_file:
+        for output_file_id in output_file_ids:
+            output_record = get_output_record(output_file_id)
+            if not output_record:
+                continue
+            zip_file.write(output_record["path"], arcname=output_record["output_filename"])
+
+    return zip_path
+
+
+def copy_output_file(output_file_id, target_path):
+    output_record = get_output_record(output_file_id)
+    if not output_record:
+        raise FileNotFoundError("导出文件不存在或已过期")
+
+    destination = Path(target_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(output_record["path"], destination)
+    return destination
+
+
+def copy_output_zip(output_file_ids, target_path):
+    zip_path = create_zip_path(output_file_ids)
+    destination = Path(target_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(zip_path, destination)
+    return destination
+
+
 def create_zip_bytes(output_file_ids):
     zip_buffer = BytesIO()
     with ZipFile(zip_buffer, "w", compression=ZIP_DEFLATED) as zip_file:
@@ -361,11 +443,74 @@ def create_zip_bytes(output_file_ids):
     return zip_buffer
 
 
+def get_server_port():
+    env_port = os.getenv("DIANLAN_PORT", "").strip()
+    if env_port:
+        try:
+            return int(env_port)
+        except ValueError as error:
+            raise RuntimeError("环境变量 DIANLAN_PORT 不是有效端口") from error
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as temp_socket:
+        temp_socket.bind(("127.0.0.1", 0))
+        temp_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        return temp_socket.getsockname()[1]
+
+
+def should_open_browser():
+    return os.getenv("DIANLAN_OPEN_BROWSER", "1") != "0"
+
+
+def get_frontend_index_path():
+    return FRONTEND_DIST_DIR / "index.html"
+
+
+def start_flask_server(port):
+    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)
+
+
+def run_server(open_browser=True):
+    port = get_server_port()
+    url = f"http://127.0.0.1:{port}"
+
+    print(f"[dianlan] upload dir: {UPLOAD_DIR}")
+    print(f"[dianlan] output dir: {OUTPUT_DIR}")
+    print(f"[dianlan] frontend dist: {FRONTEND_DIST_DIR}")
+    print(f"[dianlan] listening on {url}")
+
+    if open_browser and should_open_browser():
+        Timer(1, open_browser_url, args=(url,)).start()
+
+    start_flask_server(port)
+
+
+def open_browser_url(url):
+    webbrowser.open(url)
+
+
+def has_frontend_build():
+    return get_frontend_index_path().exists()
+
+
+def serve_spa_entry():
+    index_path = get_frontend_index_path()
+    if not index_path.exists():
+        return jsonify({
+            "error": "前端构建文件不存在，请先执行前端打包。",
+            "frontend_dist": str(FRONTEND_DIST_DIR),
+        }), 503
+    return send_from_directory(FRONTEND_DIST_DIR, "index.html")
+
+
 @app.get("/api/health")
 def health_check():
     return jsonify({
         "status": "ok",
         "message": "backend is running",
+        "frontend_dist": str(FRONTEND_DIST_DIR),
+        "has_frontend_build": has_frontend_build(),
+        "upload_dir": str(UPLOAD_DIR),
+        "output_dir": str(OUTPUT_DIR),
     })
 
 
@@ -444,5 +589,57 @@ def download_zip():
     )
 
 
+@app.get("/api/files/output/<output_file_id>")
+def get_output_file_info(output_file_id):
+    output_record = get_output_record(output_file_id)
+    if not output_record:
+        return jsonify({"error": "output_file_id 不存在"}), 404
+
+    return jsonify(output_record)
+
+
+@app.post("/api/files/prepare-zip")
+def prepare_zip_file():
+    data = request.get_json(silent=True) or {}
+    output_file_ids = data.get("output_file_ids")
+
+    if not isinstance(output_file_ids, list) or not output_file_ids:
+        return jsonify({"error": "缺少 output_file_ids"}), 400
+
+    zip_filename = build_zip_filename()
+    zip_path = create_zip_path(output_file_ids, zip_filename)
+
+    return jsonify({
+        "output_file_id": f"zip_{uuid4().hex}",
+        "zip_filename": zip_path.name,
+        "path": str(zip_path),
+    })
+
+
+@app.get("/")
+def serve_index():
+    return serve_spa_entry()
+
+
+@app.get("/assets/<path:asset_path>")
+def serve_frontend_asset(asset_path):
+    asset_file = FRONTEND_ASSETS_DIR / asset_path
+    if not asset_file.exists():
+        return jsonify({"error": "静态资源不存在"}), 404
+    return send_from_directory(FRONTEND_ASSETS_DIR, asset_path)
+
+
+@app.get("/<path:path>")
+def serve_frontend_route(path):
+    if path.startswith("api/"):
+        return jsonify({"error": "接口不存在"}), 404
+
+    static_file = FRONTEND_DIST_DIR / path
+    if static_file.is_file():
+        return send_from_directory(FRONTEND_DIST_DIR, path)
+
+    return serve_spa_entry()
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    run_server()

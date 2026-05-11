@@ -1,10 +1,23 @@
 import re
+from collections import defaultdict
 
 from .connector_normalizer import normalize_connector
 from .pin_parser import parse_pins
 
 
 NOTE_TEXT_PATTERN = re.compile(r"(?:的\d+点一分|一分[二三四]?|点一分|一一对应|点一一对应)")
+SPECIAL_POINT_KEYWORDS = (
+    "散线插孔",
+    "散线插针",
+    "同上8种规则",
+    "接地片",
+    "接地桩",
+    "机壳地",
+    "散线",
+    "插孔",
+    "插针",
+)
+SPECIAL_POINT_FIELDS = ("remark", "start_content", "end_content")
 
 
 def build_preview_rows(source_rows, matched_columns, limit=20):
@@ -23,6 +36,7 @@ def build_rows(source_rows, matched_columns, limit=None):
     preview_rows = []
     warnings = []
     row_number = 1
+    special_name_counts = defaultdict(int)
 
     for index, source_row in enumerate(source_rows, start=1):
         note_text = get_note_row_text(source_row)
@@ -37,6 +51,27 @@ def build_rows(source_rows, matched_columns, limit=None):
         start_pins = parse_pins(source_row.get("start_pin"))
         end_pins = parse_pins(source_row.get("end_pin"))
         remark = source_row.get("remark", "")
+        special_name = extract_special_point_name(source_row)
+
+        if is_special_point_row(start_connector, start_pins, end_connector, end_pins, special_name):
+            special_row = build_special_point_row(
+                row_number,
+                start_connector,
+                start_pins,
+                special_name,
+                remark,
+                special_name_counts,
+            )
+            preview_rows.append(special_row)
+            warnings.append(
+                f"应用特殊点位规则：{special_row['start']} -> {'；'.join(special_row['ends'])}"
+            )
+            row_number += 1
+
+            if limit is not None and len(preview_rows) >= limit:
+                return preview_rows, warnings
+
+            continue
 
         if not start_connector or not end_connector:
             warnings.append(f"第 {index} 条预览数据缺少标准化后的起点或终点连接器，已跳过")
@@ -66,6 +101,43 @@ def build_rows(source_rows, matched_columns, limit=None):
                 return preview_rows, warnings
 
     return preview_rows, warnings
+
+
+def extract_special_point_name(row):
+    for field in SPECIAL_POINT_FIELDS:
+        text = str(row.get(field) or "")
+        for keyword in SPECIAL_POINT_KEYWORDS:
+            if keyword in text:
+                return keyword
+
+    return ""
+
+
+def is_special_point_row(start_connector, start_pins, end_connector, end_pins, special_name):
+    return bool(start_connector and start_pins and (not end_connector or not end_pins) and special_name)
+
+
+def build_special_point_row(row_number, connector, pins, special_name, remark, special_name_counts):
+    special_name_counts[(connector, special_name)] += 1
+    start_name = build_special_start_name(connector, special_name, pins, special_name_counts[(connector, special_name)])
+    ends = [format_endpoint(connector, pin) for pin in pins]
+
+    return {
+        "net": f"Net{row_number}",
+        "sub": f"*Sub {row_number}",
+        "start": start_name,
+        "end": ends[0],
+        "ends": ends,
+        "remark": remark,
+    }
+
+
+def build_special_start_name(connector, special_name, pins, occurrence_count):
+    if len(pins) == 1 and occurrence_count == 1:
+        return format_endpoint(connector, special_name)
+
+    pin_suffix = ",".join(pins)
+    return format_endpoint(connector, f"{special_name}{pin_suffix}")
 
 
 def get_note_row_text(row):

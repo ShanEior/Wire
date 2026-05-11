@@ -198,6 +198,52 @@ function triggerBrowserDownload(blob, fileName) {
   URL.revokeObjectURL(downloadUrl)
 }
 
+function getDesktopApi() {
+  return window.pywebview?.api || null
+}
+
+async function saveByDesktop(item) {
+  const desktopApi = getDesktopApi()
+  if (!desktopApi?.save_output_file) {
+    return false
+  }
+
+  const result = await desktopApi.save_output_file(item.output_file_id)
+  if (result?.success) {
+    downloadMessage.value = `文件已保存到 ${result.saved_path}`
+    return true
+  }
+
+  if (result?.cancelled) {
+    downloadMessage.value = '已取消保存'
+    return true
+  }
+
+  errorMessage.value = result?.error || '保存失败，请稍后重试'
+  return true
+}
+
+async function saveZipByDesktop(outputFileIds) {
+  const desktopApi = getDesktopApi()
+  if (!desktopApi?.save_output_zip) {
+    return false
+  }
+
+  const result = await desktopApi.save_output_zip(outputFileIds)
+  if (result?.success) {
+    downloadMessage.value = `压缩包已保存到 ${result.saved_path}`
+    return true
+  }
+
+  if (result?.cancelled) {
+    downloadMessage.value = '已取消保存'
+    return true
+  }
+
+  errorMessage.value = result?.error || '打包保存失败，请稍后重试'
+  return true
+}
+
 async function handleDownload(item) {
   if (!item.output_file_id) {
     errorMessage.value = '缺少 output_file_id，无法下载结果'
@@ -209,6 +255,11 @@ async function handleDownload(item) {
   downloadMessage.value = ''
 
   try {
+    const savedByDesktop = await saveByDesktop(item)
+    if (savedByDesktop) {
+      return
+    }
+
     const response = await downloadFile(item.output_file_id)
     const blob = new Blob([response.data], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -233,7 +284,13 @@ async function handleDownloadZip() {
   downloadMessage.value = ''
 
   try {
-    const response = await downloadZip(successItems.value.map((item) => item.output_file_id))
+    const outputFileIds = successItems.value.map((item) => item.output_file_id)
+    const savedByDesktop = await saveZipByDesktop(outputFileIds)
+    if (savedByDesktop) {
+      return
+    }
+
+    const response = await downloadZip(outputFileIds)
     const blob = new Blob([response.data], {
       type: 'application/zip',
     })

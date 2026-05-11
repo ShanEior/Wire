@@ -164,7 +164,9 @@
                 <el-table-column prop="net" label="Net" width="120" />
                 <el-table-column prop="sub" label="Sub" width="120" />
                 <el-table-column prop="start" label="Start" min-width="220" />
-                <el-table-column prop="end" label="End" min-width="220" />
+                <el-table-column label="End" min-width="220">
+                  <template #default="scope">{{ formatEnd(scope.row) }}</template>
+                </el-table-column>
                 <el-table-column prop="remark" label="Remark" min-width="160" />
               </el-table>
             </div>
@@ -254,7 +256,9 @@
                     <el-table-column prop="net" label="Net" width="120" />
                     <el-table-column prop="sub" label="Sub" width="120" />
                     <el-table-column prop="start" label="Start" min-width="180" />
-                    <el-table-column prop="end" label="End" min-width="180" />
+                    <el-table-column label="End" min-width="220">
+                      <template #default="scope">{{ formatEnd(scope.row) }}</template>
+                    </el-table-column>
                     <el-table-column prop="remark" label="Remark" min-width="140" />
                   </el-table>
                 </div>
@@ -447,6 +451,14 @@ function matchedColumnRows(matchedColumns = {}) {
 
 function getValidSheetCount(item) {
   return (item.sheets || []).filter((sheet) => sheet.valid).length
+}
+
+function formatEnd(row) {
+  if (Array.isArray(row?.ends) && row.ends.length > 0) {
+    return row.ends.join('；')
+  }
+
+  return row?.end || ''
 }
 
 function setCurrentFile(fileId) {
