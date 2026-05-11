@@ -1,5 +1,5 @@
 import re
-from collections import defaultdict
+from collections import Counter
 
 from .connector_normalizer import normalize_connector
 from .pin_parser import parse_pins
@@ -36,7 +36,7 @@ def build_rows(source_rows, matched_columns, limit=None):
     preview_rows = []
     warnings = []
     row_number = 1
-    special_name_counts = defaultdict(int)
+    special_name_counts = count_special_point_names(source_rows)
 
     for index, source_row in enumerate(source_rows, start=1):
         note_text = get_note_row_text(source_row)
@@ -117,8 +117,25 @@ def is_special_point_row(start_connector, start_pins, end_connector, end_pins, s
     return bool(start_connector and start_pins and (not end_connector or not end_pins) and special_name)
 
 
+def count_special_point_names(source_rows):
+    counts = Counter()
+    for source_row in source_rows:
+        if get_note_row_text(source_row):
+            continue
+
+        start_connector = normalize_connector(source_row.get("start_connector"))
+        end_connector = normalize_connector(source_row.get("end_connector"))
+        start_pins = parse_pins(source_row.get("start_pin"))
+        end_pins = parse_pins(source_row.get("end_pin"))
+        special_name = extract_special_point_name(source_row)
+
+        if is_special_point_row(start_connector, start_pins, end_connector, end_pins, special_name):
+            counts[(start_connector, special_name)] += 1
+
+    return counts
+
+
 def build_special_point_row(row_number, connector, pins, special_name, remark, special_name_counts):
-    special_name_counts[(connector, special_name)] += 1
     start_name = build_special_start_name(connector, special_name, pins, special_name_counts[(connector, special_name)])
     ends = [format_endpoint(connector, pin) for pin in pins]
 
@@ -132,8 +149,8 @@ def build_special_point_row(row_number, connector, pins, special_name, remark, s
     }
 
 
-def build_special_start_name(connector, special_name, pins, occurrence_count):
-    if len(pins) == 1 and occurrence_count == 1:
+def build_special_start_name(connector, special_name, pins, name_count):
+    if len(pins) == 1 and name_count == 1:
         return format_endpoint(connector, special_name)
 
     pin_suffix = ",".join(pins)
