@@ -52,12 +52,20 @@ def build_rows(source_rows, matched_columns, limit=None):
         end_pins = parse_pins(source_row.get("end_pin"))
         remark = source_row.get("remark", "")
         special_name = extract_special_point_name(source_row)
+        special_point = get_special_point_info(
+            start_connector,
+            start_pins,
+            end_connector,
+            end_pins,
+            special_name,
+        )
 
-        if is_special_point_row(start_connector, start_pins, end_connector, end_pins, special_name):
+        if special_point:
+            connector, pins = special_point
             special_row = build_special_point_row(
                 row_number,
-                start_connector,
-                start_pins,
+                connector,
+                pins,
                 special_name,
                 remark,
                 special_name_counts,
@@ -113,8 +121,17 @@ def extract_special_point_name(row):
     return ""
 
 
-def is_special_point_row(start_connector, start_pins, end_connector, end_pins, special_name):
-    return bool(start_connector and start_pins and (not end_connector or not end_pins) and special_name)
+def get_special_point_info(start_connector, start_pins, end_connector, end_pins, special_name):
+    if not special_name:
+        return None
+
+    if start_connector and start_pins and not end_pins:
+        return start_connector, start_pins
+
+    if end_connector and end_pins and not start_pins:
+        return end_connector, end_pins
+
+    return None
 
 
 def count_special_point_names(source_rows):
@@ -128,9 +145,17 @@ def count_special_point_names(source_rows):
         start_pins = parse_pins(source_row.get("start_pin"))
         end_pins = parse_pins(source_row.get("end_pin"))
         special_name = extract_special_point_name(source_row)
+        special_point = get_special_point_info(
+            start_connector,
+            start_pins,
+            end_connector,
+            end_pins,
+            special_name,
+        )
 
-        if is_special_point_row(start_connector, start_pins, end_connector, end_pins, special_name):
-            counts[(start_connector, special_name)] += 1
+        if special_point:
+            connector, _ = special_point
+            counts[(connector, special_name)] += 1
 
     return counts
 
