@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
+const backendPort = process.env.DIANLAN_PORT || '5000'
+
 export default defineConfig({
   plugins: [vue()],
   base: '/',
@@ -12,7 +14,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:5000',
+        target: `http://127.0.0.1:${backendPort}`,
         changeOrigin: true,
       },
     },

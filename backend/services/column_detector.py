@@ -15,6 +15,7 @@ SIGNAL_KEYWORDS = ("信号性质", "信号规格", "线径", "规格")
 REMARK_KEYWORDS = ("备注", "说明", "特殊")
 REQUIRED_FIELDS = ("start_connector", "start_pin", "end_connector", "end_pin")
 SPECIAL_POINT_FIELDS = ("start_content", "end_content", "remark")
+SHORT_CIRCUIT_REQUIRED_FIELDS = ("start_connector", "start_pin", "remark")
 ALL_FIELDS = (
     "start_connector",
     "start_pin",
@@ -53,6 +54,8 @@ def detect_columns(rows):
 
     valid = all(field in best["matched_columns"] for field in REQUIRED_FIELDS)
     if not valid:
+        valid = has_short_circuit_field_pair(best["matched_columns"])
+    if not valid:
         valid = has_special_point_field_pair(best["matched_columns"])
 
     return {
@@ -60,6 +63,10 @@ def detect_columns(rows):
         "header_row": best["header_row"],
         "matched_columns": best["matched_columns"],
     }
+
+
+def has_short_circuit_field_pair(matched):
+    return all(field in matched for field in SHORT_CIRCUIT_REQUIRED_FIELDS)
 
 
 def has_special_point_field_pair(matched):

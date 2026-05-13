@@ -22,7 +22,7 @@ def normalize_connector(value):
 
     prefix_match = CONNECTOR_PREFIX_PATTERN.match(text)
     if prefix_match:
-        text = prefix_match.group(1)
+        text = prefix_match.group(1).rstrip("_")
 
     if NOTE_TEXT_PATTERN.search(text) and not CONNECTOR_PATTERN.fullmatch(text):
         return ""

@@ -19,6 +19,7 @@ SPECIAL_POINT_KEYWORDS = (
     "插针",
 )
 SPECIAL_POINT_FIELDS = ("remark", "start_content", "end_content")
+SHORT_CIRCUIT_KEYWORD = "短接"
 
 
 def build_preview_rows(source_rows, matched_columns, limit=20):
@@ -38,11 +39,65 @@ def build_rows(source_rows, matched_columns, limit=None):
     warnings = []
     row_number = 1
     special_name_counts = count_special_point_names(source_rows)
+    index = 0
 
-    for index, source_row in enumerate(source_rows, start=1):
+    while index < len(source_rows):
+        source_row = source_rows[index]
+        display_index = index + 1
         note_text = get_note_row_text(source_row)
         if note_text:
-            warnings.append(f"第 {index} 条数据跳过说明行：{note_text}")
+            warnings.append(f"第 {display_index} 条数据跳过说明行：{note_text}")
+            index += 1
+            continue
+
+        if is_short_circuit_row(source_row):
+            group = collect_short_circuit_group(source_rows, index)
+
+            group_offset = 0
+            while group_offset < len(group):
+                group_row = group[group_offset]
+                if group_offset + 1 < len(group) and is_paired_short_circuit(group_row, group[group_offset + 1]):
+                    first_row = group_row
+                    second_row = group[group_offset + 1]
+                    start = format_endpoint(
+                        normalize_connector(first_row.get("start_connector")),
+                        parse_pins(first_row.get("start_pin"))[0],
+                    )
+                    end = format_endpoint(
+                        normalize_connector(second_row.get("start_connector")),
+                        parse_pins(second_row.get("start_pin"))[0],
+                    )
+                    preview_rows.append({
+                        "net": f"Net{row_number}",
+                        "sub": f"*Sub {row_number}",
+                        "start": start,
+                        "end": end,
+                        "remark": SHORT_CIRCUIT_KEYWORD,
+                    })
+                    warnings.append(f"应用短接配对规则：{start} -> {end}")
+                    row_number += 1
+                    group_offset += 2
+                else:
+                    start_connector = normalize_connector(group_row.get("start_connector"))
+                    start_pin = parse_pins(group_row.get("start_pin"))[0]
+                    content = str(group_row.get("start_content") or "").strip()
+                    start = format_endpoint(start_connector, content)
+                    end = format_endpoint(start_connector, start_pin)
+                    preview_rows.append({
+                        "net": f"Net{row_number}",
+                        "sub": f"*Sub {row_number}",
+                        "start": start,
+                        "end": end,
+                        "remark": SHORT_CIRCUIT_KEYWORD,
+                    })
+                    warnings.append(f"应用短接独立点位规则：{start} -> {end}")
+                    row_number += 1
+                    group_offset += 1
+
+                if limit is not None and len(preview_rows) >= limit:
+                    return preview_rows, warnings
+
+            index += len(group)
             continue
 
         start_connector = normalize_connector(source_row.get("start_connector"))
@@ -59,7 +114,13 @@ def build_rows(source_rows, matched_columns, limit=None):
             end_connector,
             end_pins,
             special_name,
+            source_row,
         )
+
+        if special_name and not special_point:
+            warnings.append(f"第 {display_index} 条数据无法判断特殊点位归属，已跳过：{special_name}")
+            index += 1
+            continue
 
         if special_point:
             connector, pins = special_point
@@ -73,27 +134,31 @@ def build_rows(source_rows, matched_columns, limit=None):
             )
             preview_rows.append(special_row)
             warnings.append(
-                f"应用特殊点位规则：{special_row['start']} -> {'；'.join(special_row['ends'])}"
+                f"应用特殊点位规则：{special_row['start']} -> {' / '.join(special_row['ends'])}"
             )
             row_number += 1
 
             if limit is not None and len(preview_rows) >= limit:
                 return preview_rows, warnings
 
+            index += 1
             continue
 
         if not start_connector or not end_connector:
-            warnings.append(f"第 {index} 条预览数据缺少标准化后的起点或终点连接器，已跳过")
+            warnings.append(f"第 {display_index} 条预览数据缺少标准化后的起点或终点连接器，已跳过")
+            index += 1
             continue
 
         if not start_pins or not end_pins:
-            warnings.append(f"第 {index} 条预览数据缺少可配对的起点或终点针脚，已跳过")
+            warnings.append(f"第 {display_index} 条预览数据缺少可配对的起点或终点针脚，已跳过")
+            index += 1
             continue
 
         if len(start_pins) != len(end_pins):
             warnings.append(
-                f"第 {index} 条数据跳过多对一/数量不一致行：起点针脚 {start_pin_text}，终点针脚 {end_pin_text}"
+                f"第 {display_index} 条数据跳过多对一/数量不一致行：起点针脚 {start_pin_text}，终点针脚 {end_pin_text}"
             )
+            index += 1
             continue
 
         for pair_index in range(len(start_pins)):
@@ -109,11 +174,50 @@ def build_rows(source_rows, matched_columns, limit=None):
             if limit is not None and len(preview_rows) >= limit:
                 return preview_rows, warnings
 
+        index += 1
+
     return preview_rows, warnings
 
 
+def is_short_circuit_row(row):
+    start_connector = normalize_connector(row.get("start_connector"))
+    start_pins = parse_pins(row.get("start_pin"))
+    end_connector = normalize_connector(row.get("end_connector"))
+    end_pins = parse_pins(row.get("end_pin"))
+    remark = str(row.get("remark") or "")
+    return (
+        bool(start_connector)
+        and len(start_pins) == 1
+        and SHORT_CIRCUIT_KEYWORD in remark
+        and (not end_connector or not end_pins)
+    )
+
+
+def collect_short_circuit_group(source_rows, start_index):
+    group = []
+    for row in source_rows[start_index:]:
+        if not is_short_circuit_row(row):
+            break
+        group.append(row)
+    return group
+
+
+def is_paired_short_circuit(first_row, second_row):
+    first_name, first_sign = split_short_circuit_content(first_row.get("start_content"))
+    second_name, second_sign = split_short_circuit_content(second_row.get("start_content"))
+    return bool(first_name and first_name == second_name and {first_sign, second_sign} == {"+", "-"})
+
+
+def split_short_circuit_content(value):
+    text = str(value or "").strip()
+    if not text or text[-1] not in "+-":
+        return "", ""
+
+    return text[:-1].strip(), text[-1]
+
+
 def extract_special_point_name(row):
-    for field in SPECIAL_POINT_FIELDS:
+    for field in SPECIAL_POINT_FIELDS + ("start_pin", "end_pin"):
         text = str(row.get(field) or "")
         for keyword in SPECIAL_POINT_KEYWORDS:
             if keyword in text:
@@ -126,15 +230,33 @@ def has_special_point_name(row):
     return bool(extract_special_point_name(row))
 
 
-def get_special_point_info(start_connector, start_pins, end_connector, end_pins, special_name):
+def has_short_circuit_source_row(row):
+    return bool(row.get("start_connector") and row.get("start_pin") and SHORT_CIRCUIT_KEYWORD in str(row.get("remark") or ""))
+
+
+def contains_special_point_name(value):
+    text = str(value or "")
+    return any(keyword in text for keyword in SPECIAL_POINT_KEYWORDS)
+
+
+def get_special_point_info(start_connector, start_pins, end_connector, end_pins, special_name, row):
     if not special_name:
         return None
 
-    if end_connector and end_pins:
+    start_pin_has_special_name = contains_special_point_name(row.get("start_pin"))
+    end_pin_has_special_name = contains_special_point_name(row.get("end_pin"))
+
+    if start_pin_has_special_name and end_connector and end_pins:
         return end_connector, end_pins
 
-    if start_connector and start_pins:
+    if end_pin_has_special_name and start_connector and start_pins:
         return start_connector, start_pins
+
+    if start_pins and not end_pins and start_connector:
+        return start_connector, start_pins
+
+    if end_pins and not start_pins and end_connector:
+        return end_connector, end_pins
 
     return None
 
@@ -142,7 +264,7 @@ def get_special_point_info(start_connector, start_pins, end_connector, end_pins,
 def count_special_point_names(source_rows):
     counts = Counter()
     for source_row in source_rows:
-        if get_note_row_text(source_row):
+        if get_note_row_text(source_row) or is_short_circuit_row(source_row):
             continue
 
         start_connector = normalize_connector(source_row.get("start_connector"))
@@ -156,6 +278,7 @@ def count_special_point_names(source_rows):
             end_connector,
             end_pins,
             special_name,
+            source_row,
         )
 
         if special_point:
