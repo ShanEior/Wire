@@ -274,11 +274,13 @@ def get_special_point_info(start_connector, start_pins, end_connector, end_pins,
 
     start_pin_has_special_name = contains_special_point_name(row.get("start_pin"))
     end_pin_has_special_name = contains_special_point_name(row.get("end_pin"))
+    start_label_has_special_name = contains_special_point_name(row.get("remark")) or contains_special_point_name(row.get("start_content"))
+    end_label_has_special_name = contains_special_point_name(row.get("end_content"))
 
-    if start_pin_has_special_name and end_connector and end_pins:
+    if (start_pin_has_special_name or start_label_has_special_name) and end_connector and end_pins:
         return end_connector, end_pins
 
-    if end_pin_has_special_name and start_connector and start_pins:
+    if (end_pin_has_special_name or end_label_has_special_name) and start_connector and start_pins:
         return start_connector, start_pins
 
     if start_pins and not end_pins and start_connector:
@@ -334,7 +336,7 @@ def build_special_point_row(row_number, connector, pins, special_name, remark, s
 
 
 def build_special_start_name(connector, special_name, pins, name_count):
-    if len(pins) == 1 and name_count == 1:
+    if name_count == 1:
         return format_endpoint(connector, special_name)
 
     pin_suffix = ",".join(pins)
