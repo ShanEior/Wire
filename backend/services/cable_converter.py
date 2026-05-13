@@ -336,7 +336,7 @@ def build_special_point_row(row_number, connector, pins, special_name, remark, s
 
 
 def build_special_start_name(connector, special_name, pins, name_count):
-    if name_count == 1:
+    if name_count == 1 and len(pins) == 1:
         return format_endpoint(connector, special_name)
 
     pin_suffix = ",".join(pins)
