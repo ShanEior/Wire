@@ -15,7 +15,7 @@ from flask_cors import CORS
 from openpyxl.utils import column_index_from_string
 from werkzeug.utils import secure_filename
 
-from services.cable_converter import build_all_rows, build_preview_rows
+from services.cable_converter import build_all_rows, build_preview_rows, has_special_point_name
 from services.column_detector import detect_columns
 from services.excel_reader import ExcelReadError, read_workbook
 from services.excel_writer import write_converted_workbook
@@ -191,7 +191,8 @@ def get_row_value(row, column_index):
 def is_valid_source_row(row):
     has_connector = bool(row["start_connector"] or row["end_connector"])
     has_pin = bool(row["start_pin"] or row["end_pin"])
-    return has_connector and has_pin
+    has_special_point = has_special_point_name(row)
+    return has_connector and (has_pin or has_special_point)
 
 
 def build_upload_error_response(message):

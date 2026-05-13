@@ -14,6 +14,7 @@ FIELD_KEYWORDS = {
 SIGNAL_KEYWORDS = ("信号性质", "信号规格", "线径", "规格")
 REMARK_KEYWORDS = ("备注", "说明", "特殊")
 REQUIRED_FIELDS = ("start_connector", "start_pin", "end_connector", "end_pin")
+SPECIAL_POINT_FIELDS = ("start_content", "end_content", "remark")
 ALL_FIELDS = (
     "start_connector",
     "start_pin",
@@ -50,11 +51,25 @@ def detect_columns(rows):
             "matched_columns": {},
         }
 
+    valid = all(field in best["matched_columns"] for field in REQUIRED_FIELDS)
+    if not valid:
+        valid = has_special_point_field_pair(best["matched_columns"])
+
     return {
-        "valid": all(field in best["matched_columns"] for field in REQUIRED_FIELDS),
+        "valid": valid,
         "header_row": best["header_row"],
         "matched_columns": best["matched_columns"],
     }
+
+
+def has_special_point_field_pair(matched):
+    has_special_name = any(field in matched for field in SPECIAL_POINT_FIELDS)
+    if not has_special_name:
+        return False
+
+    has_start_point = "start_connector" in matched and "start_pin" in matched
+    has_end_point = "end_connector" in matched and "end_pin" in matched
+    return has_start_point or has_end_point
 
 
 def build_candidate(header_row, matched):

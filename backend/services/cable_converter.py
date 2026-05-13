@@ -9,6 +9,7 @@ NOTE_TEXT_PATTERN = re.compile(r"(?:的\d+点一分|一分[二三四]?|点一分
 SPECIAL_POINT_KEYWORDS = (
     "散线插孔",
     "散线插针",
+    "插针插孔",
     "同上8种规则",
     "接地片",
     "接地桩",
@@ -121,15 +122,19 @@ def extract_special_point_name(row):
     return ""
 
 
+def has_special_point_name(row):
+    return bool(extract_special_point_name(row))
+
+
 def get_special_point_info(start_connector, start_pins, end_connector, end_pins, special_name):
     if not special_name:
         return None
 
-    if start_connector and start_pins and not end_pins:
-        return start_connector, start_pins
-
-    if end_connector and end_pins and not start_pins:
+    if end_connector and end_pins:
         return end_connector, end_pins
+
+    if start_connector and start_pins:
+        return start_connector, start_pins
 
     return None
 
