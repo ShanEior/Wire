@@ -6,6 +6,7 @@ from .pin_parser import parse_pins
 
 
 NOTE_TEXT_PATTERN = re.compile(r"(?:的\d+点一分|一分[二三四]?|点一分|一一对应|点一一对应)")
+LABEL_WHITESPACE_PATTERN = re.compile(r"\s+")
 SPECIAL_POINT_KEYWORDS = (
     "散线插孔",
     "散线插针",
@@ -80,8 +81,13 @@ def build_rows(source_rows, matched_columns, limit=None):
                 else:
                     start_connector = normalize_connector(group_row.get("start_connector"))
                     start_pin = parse_pins(group_row.get("start_pin"))[0]
-                    content = str(group_row.get("start_content") or "").strip()
-                    start = format_endpoint(start_connector, content)
+                    label = get_label(group_row)
+                    if not label:
+                        warnings.append(f"第 {display_index + group_offset} 条短接独立点位缺少备注或内容名称，已跳过")
+                        group_offset += 1
+                        continue
+
+                    start = format_endpoint(start_connector, label)
                     end = format_endpoint(start_connector, start_pin)
                     preview_rows.append({
                         "net": f"Net{row_number}",
@@ -124,11 +130,17 @@ def build_rows(source_rows, matched_columns, limit=None):
 
         if special_point:
             connector, pins = special_point
+            label = get_label(source_row)
+            if not label:
+                warnings.append(f"第 {display_index} 条特殊点位缺少备注或内容名称，已跳过")
+                index += 1
+                continue
+
             special_row = build_special_point_row(
                 row_number,
                 connector,
                 pins,
-                special_name,
+                label,
                 remark,
                 special_name_counts,
             )
@@ -234,6 +246,23 @@ def has_short_circuit_source_row(row):
     return bool(row.get("start_connector") and row.get("start_pin") and SHORT_CIRCUIT_KEYWORD in str(row.get("remark") or ""))
 
 
+def get_label(row):
+    for field in ("remark", "start_content", "end_content"):
+        label = normalize_label(row.get(field))
+        if label:
+            return label
+
+    return ""
+
+
+def normalize_label(value):
+    if value is None:
+        return ""
+
+    text = str(value).strip().replace("\r", " ").replace("\n", " ")
+    return LABEL_WHITESPACE_PATTERN.sub(" ", text).strip()
+
+
 def contains_special_point_name(value):
     text = str(value or "")
     return any(keyword in text for keyword in SPECIAL_POINT_KEYWORDS)
@@ -283,7 +312,9 @@ def count_special_point_names(source_rows):
 
         if special_point:
             connector, _ = special_point
-            counts[(connector, special_name)] += 1
+            label = get_label(source_row)
+            if label:
+                counts[(connector, label)] += 1
 
     return counts
 
