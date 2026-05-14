@@ -1,6 +1,4 @@
 import re
-from collections import Counter
-
 from .connector_normalizer import normalize_connector
 from .pin_parser import parse_pins
 
@@ -39,7 +37,6 @@ def build_rows(source_rows, matched_columns, limit=None):
     preview_rows = []
     warnings = []
     row_number = 1
-    special_name_counts = count_special_point_names(source_rows)
     index = 0
 
     while index < len(source_rows):
@@ -142,7 +139,6 @@ def build_rows(source_rows, matched_columns, limit=None):
                 pins,
                 label,
                 remark,
-                special_name_counts,
             )
             preview_rows.append(special_row)
             warnings.append(
@@ -304,37 +300,8 @@ def get_special_point_info(start_connector, start_pins, end_connector, end_pins,
     return None
 
 
-def count_special_point_names(source_rows):
-    counts = Counter()
-    for source_row in source_rows:
-        if get_note_row_text(source_row) or is_short_circuit_row(source_row):
-            continue
-
-        start_connector = normalize_connector(source_row.get("start_connector"))
-        end_connector = normalize_connector(source_row.get("end_connector"))
-        start_pins = parse_regular_pins(source_row.get("start_pin"))
-        end_pins = parse_regular_pins(source_row.get("end_pin"))
-        special_name = extract_special_point_name(source_row)
-        special_point = get_special_point_info(
-            start_connector,
-            start_pins,
-            end_connector,
-            end_pins,
-            special_name,
-            source_row,
-        )
-
-        if special_point:
-            connector, _ = special_point
-            label = get_label(source_row)
-            if label:
-                counts[(connector, label)] += 1
-
-    return counts
-
-
-def build_special_point_row(row_number, connector, pins, special_name, remark, special_name_counts):
-    start_name = build_special_start_name(connector, special_name, pins, special_name_counts[(connector, special_name)])
+def build_special_point_row(row_number, connector, pins, special_name, remark):
+    start_name = build_special_start_name(connector, special_name, pins)
     ends = [format_endpoint(connector, pin) for pin in pins]
 
     return {
@@ -347,10 +314,7 @@ def build_special_point_row(row_number, connector, pins, special_name, remark, s
     }
 
 
-def build_special_start_name(connector, special_name, pins, name_count):
-    if name_count == 1:
-        return format_endpoint(connector, special_name)
-
+def build_special_start_name(connector, special_name, pins):
     pin_suffix = ",".join(pins)
     return format_endpoint(connector, f"{special_name}{pin_suffix}")
 
