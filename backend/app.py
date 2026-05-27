@@ -36,8 +36,7 @@ def get_frontend_dist_dir():
 
 
 def get_data_root():
-    local_app_data = Path(os.getenv("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    return local_app_data / APP_NAME
+    return BASE_DIR
 
 
 def ensure_runtime_directories():

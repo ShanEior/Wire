@@ -11,7 +11,7 @@
         <div class="card-header">
           <div>
             <h2>转换完成</h2>
-            <p class="card-description">支持逐个下载结果文件，也可一键打包下载全部成功结果。</p>
+            <p class="card-description">支持逐个下载结果文件，也可一键批量下载全部成功的 Excel 文件。</p>
           </div>
         </div>
       </template>
@@ -92,14 +92,14 @@
         <el-button
           type="primary"
           size="large"
-          :loading="zipLoading"
+          :loading="batchLoading"
           :disabled="loading || !successItems.length"
-          @click="handleDownloadZip"
+          @click="handleBatchDownload"
         >
-          打包下载
+          批量下载
         </el-button>
-        <el-button size="large" :disabled="loading || zipLoading" @click="resetAndUpload">重新上传</el-button>
-        <el-button size="large" :disabled="loading || zipLoading" @click="goPreview">返回上一步</el-button>
+        <el-button size="large" :disabled="loading || batchLoading" @click="resetAndUpload">重新上传</el-button>
+        <el-button size="large" :disabled="loading || batchLoading" @click="goPreview">返回上一步</el-button>
       </div>
     </el-card>
   </div>
@@ -108,12 +108,12 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { downloadFile, downloadZip } from '../api/fileApi'
+import { downloadFile } from '../api/fileApi'
 
 const router = useRouter()
 const convertResult = ref(readConvertResult())
 const loading = ref(false)
-const zipLoading = ref(false)
+const batchLoading = ref(false)
 const errorMessage = ref('')
 const downloadMessage = ref('')
 
@@ -223,27 +223,6 @@ async function saveByDesktop(item) {
   return true
 }
 
-async function saveZipByDesktop(outputFileIds) {
-  const desktopApi = getDesktopApi()
-  if (!desktopApi?.save_output_zip) {
-    return false
-  }
-
-  const result = await desktopApi.save_output_zip(outputFileIds)
-  if (result?.success) {
-    downloadMessage.value = `压缩包已保存到 ${result.saved_path}`
-    return true
-  }
-
-  if (result?.cancelled) {
-    downloadMessage.value = '已取消保存'
-    return true
-  }
-
-  errorMessage.value = result?.error || '打包保存失败，请稍后重试'
-  return true
-}
-
 async function handleDownload(item) {
   if (!item.output_file_id) {
     errorMessage.value = '缺少 output_file_id，无法下载结果'
@@ -273,33 +252,54 @@ async function handleDownload(item) {
   }
 }
 
-async function handleDownloadZip() {
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function handleBatchDownload() {
   if (!successItems.value.length) {
-    errorMessage.value = '暂无可打包下载的成功结果'
+    errorMessage.value = '暂无可批量下载的成功结果'
     return
   }
 
-  zipLoading.value = true
+  batchLoading.value = true
   errorMessage.value = ''
   downloadMessage.value = ''
 
-  try {
-    const outputFileIds = successItems.value.map((item) => item.output_file_id)
-    const savedByDesktop = await saveZipByDesktop(outputFileIds)
-    if (savedByDesktop) {
-      return
-    }
+  const desktopApi = getDesktopApi()
+  const useDesktop = Boolean(desktopApi?.save_output_file)
 
-    const response = await downloadZip(outputFileIds)
-    const blob = new Blob([response.data], {
-      type: 'application/zip',
-    })
-    triggerBrowserDownload(blob, 'converted_batch.zip')
-    downloadMessage.value = '打包下载已开始，请检查浏览器下载内容'
+  try {
+    for (let index = 0; index < successItems.value.length; index++) {
+      const item = successItems.value[index]
+
+      if (useDesktop) {
+        const result = await desktopApi.save_output_file(item.output_file_id)
+        if (result?.cancelled) {
+          downloadMessage.value = `已取消批量保存（已完成 ${index} 个）`
+          return
+        }
+        downloadMessage.value = `正在保存 ${index + 1}/${successItems.value.length}：${item.output_filename || item.filename}`
+      } else {
+        const response = await downloadFile(item.output_file_id)
+        const blob = new Blob([response.data], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        })
+        triggerBrowserDownload(blob, item.output_filename || 'converted.xlsx')
+        downloadMessage.value = `正在下载 ${index + 1}/${successItems.value.length}：${item.output_filename || item.filename}`
+      }
+
+      if (index < successItems.value.length - 1) {
+        await delay(500)
+      }
+    }
+    downloadMessage.value = useDesktop
+      ? `已保存 ${successItems.value.length} 个 Excel 文件`
+      : `已开始下载 ${successItems.value.length} 个 Excel 文件`
   } catch {
-    errorMessage.value = '打包下载失败，请检查后端服务是否正常运行'
+    errorMessage.value = '批量下载失败，请检查后端服务是否正常运行'
   } finally {
-    zipLoading.value = false
+    batchLoading.value = false
   }
 }
 </script>

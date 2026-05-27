@@ -5,15 +5,20 @@ block_cipher = None
 project_root = Path.cwd()
 frontend_dist = project_root / 'frontend' / 'dist'
 icon_path = project_root / 'frontend' / 'src' / 'assets' / 'gesilogo.ico'
+w7compat_dll = project_root / 'backend' / 'api-ms-win-core-path-l1-1-0.dll'
 
 added_files = []
 if frontend_dist.exists():
     added_files.append((str(frontend_dist), 'frontend/dist'))
 
+added_binaries = []
+if w7compat_dll.exists():
+    added_binaries.append((str(w7compat_dll), '.'))
+
 a = Analysis(
     ['backend/desktop.py'],
     pathex=[str(project_root / 'backend')],
-    binaries=[],
+    binaries=added_binaries,
     datas=added_files,
     hiddenimports=['webview.platforms.edgechromium', 'webview.platforms.winforms'],
     hookspath=[],
